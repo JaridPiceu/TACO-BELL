@@ -395,6 +395,26 @@ using TACOBELL
         end
     end
 
+    @testset "ingest_jld2!: TNRKit v0.8 format (inline central charge), Z2" begin
+        mktempdir() do db
+            e = ingest_jld2!(fix("new_format_v08_Z2.jld2"), "phi4_real"; db_path=db)
+            @test e.params == RunParameters(model="phi4_real", symmetry="Z2", algorithm="LoopTNR",
+                                            chi=45, K=20, mu0_sq=-0.012801, lambda=0.005)
+            @test e.runtime_s ≈ 4328.269828081131
+            @test length(e.iterations) == 31
+            @test !is_partial(e)                                   # file says completed=true
+            r = e.iterations[1]
+            @test r.normalization ≈ 2.085074341832016
+            @test r.central_charge ≈ 1.071956518981115
+            @test e.iterations[5].central_charge ≈ 0.7652665102519453
+            @test find_sector(r; n=1).dims[1:3] ≈ [0.04646641706066848, 0.21617980273763987, 0.46029561496237764] atol=1e-12
+        end
+        # an unfinished run (completed=false) is tagged even without _PARTIAL in its name
+        iters = [CFTResults(iteration=0, central_charge=1.0), CFTResults(iteration=1, central_charge=0.9)]
+        @test occursin("partial run", TACOBELL._tag_partial(iters, "run.jld2"; completed=false)[end].notes)
+        @test isempty(TACOBELL._tag_partial(iters, "run.jld2"; completed=true)[end].notes)
+    end
+
     @testset "ingest_jld2_old!: old format, unsectored sc_dim" begin
         mktempdir() do db
             e = ingest_jld2_old!(fix("old_format_Z2.jld2"), "phi4_real"; symmetry="Z2", algorithm="LoopTNR", db_path=db)

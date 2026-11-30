@@ -427,9 +427,11 @@ function _read_jld2(filepath::String, params::RunParameters)
             norm = Float64(_field(entry, "1"))
 
             results = _field(entry, "2")
-            cc_ref  = _field(results, "central_charge")
-            cc_val  = HDF5.read(f[cc_ref])          # complex scalar (Complex or (re,im)-like)
-            cc_re   = Float64(_field(cc_val, "re"))
+            # TNRKit < 0.8 stores the central charge behind a Reference;
+            # 0.8+ stores the complex (re, im) value inline.
+            cc_raw  = _field(results, "central_charge")
+            cc_val  = cc_raw isa HDF5.Reference ? HDF5.read(f[cc_raw]) : cc_raw
+            cc_re   = Float64(real(cc_val isa Number ? cc_val : _field(cc_val, "re")))
 
             sd       = _field(results, "scaling_dimensions")
             data_ref = _field(sd, "data")
@@ -446,7 +448,10 @@ function _read_jld2(filepath::String, params::RunParameters)
             ))
         end
 
-        DatabaseEntry(params = filled_params, iterations = _tag_partial(iters, filepath),
+        # TNRKit 0.8+ records whether the run finished; older output only
+        # marks unfinished runs in the file name (`_PARTIAL`).
+        completed = haskey(f, "completed") ? Bool(HDF5.read(f["completed"])) : true
+        DatabaseEntry(params = filled_params, iterations = _tag_partial(iters, filepath; completed),
                       source_file = basename(filepath), runtime_s = t)
     end
 end
@@ -456,8 +461,9 @@ const PARTIAL_NOTE = "partial run: stopped before its planned number of iteratio
 # A run whose output file is marked `_PARTIAL` stopped early (crash, time
 # limit). Its data is kept, but its last iteration carries PARTIAL_NOTE so it
 # can be told apart (see `is_partial`).
-function _tag_partial(iters::Vector{CFTResults}, filepath::AbstractString)
-    (isempty(iters) || !occursin("partial", lowercase(basename(filepath)))) && return iters
+function _tag_partial(iters::Vector{CFTResults}, filepath::AbstractString; completed::Bool = true)
+    partial = !completed || occursin("partial", lowercase(basename(filepath)))
+    (isempty(iters) || !partial) && return iters
     r = iters[end]
     notes = isempty(r.notes) ? PARTIAL_NOTE : r.notes * "; " * PARTIAL_NOTE
     return [iters[1:end-1]; CFTResults(iteration = r.iteration, normalization = r.normalization,
